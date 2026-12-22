@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from app.core.tracing import Trace
 from app.core.types import Answer
+from app.db.keyword.base import KeywordIndex
 from app.db.vectorstore.base import VectorStore
 from app.rag.chunking.base import Chunker
 from app.rag.embedding.base import Embedder
@@ -22,6 +23,7 @@ class IndexingPipeline:
     chunker: Chunker
     embedder: Embedder
     store: VectorStore
+    keyword_index: KeywordIndex | None = None
 
     def run(self, source: str, trace: Trace | None = None) -> int:
         trace = trace or Trace()
@@ -37,6 +39,10 @@ class IndexingPipeline:
         with trace.span("store", len(chunks)):
             if chunks:
                 self.store.add(chunks, vectors)
+        if self.keyword_index is not None:
+            with trace.span("keyword_index", len(chunks)):
+                if chunks:
+                    self.keyword_index.add(chunks)
         return len(chunks)
 
 

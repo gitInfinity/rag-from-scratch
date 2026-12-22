@@ -13,6 +13,7 @@ class Settings:
     top_n: int = 5
     chunk_size: int = 1000
     chunk_overlap: int = 200
+    database_url: str = "postgresql://rag:rag@localhost:5432/rag"
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -22,4 +23,5 @@ class Settings:
             top_n=int(os.getenv("RAG_TOP_N", cls.top_n)),
             chunk_size=int(os.getenv("RAG_CHUNK_SIZE", cls.chunk_size)),
             chunk_overlap=int(os.getenv("RAG_CHUNK_OVERLAP", cls.chunk_overlap)),
+            database_url=os.getenv("RAG_DATABASE_URL", cls.database_url),
         )
