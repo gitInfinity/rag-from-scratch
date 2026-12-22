@@ -7,63 +7,55 @@ from psycopg.types.json import Jsonb
 from app.core.types import Chunk, ScoredChunk
 
 
-def _to_vector_literal(vector: list[float]) -> str:
-    return "[" + ",".join(repr(float(x)) for x in vector) + "]"
+def to_vector(values: list[float]) -> str:
+    """pgvector's text format: [1.0,2.0,3.0]"""
+    return "[" + ",".join(str(float(x)) for x in values) + "]"
 
 
 class PgVectorStore:
-    """Stores chunk embeddings in one table and searches them by cosine distance (HNSW index)."""
+    """Stores chunk embeddings in one table and finds the closest ones by cosine distance."""
 
     def __init__(self, conn: psycopg.Connection, dimension: int, table: str = "chunk_embeddings"):
         self.conn = conn
         self.dimension = dimension
         self.table = sql.Identifier(table)
-        self.index = sql.Identifier(f"{table}_embedding_hnsw")
+        self.index = sql.Identifier(f"{table}_hnsw")
 
     def create_schema(self) -> None:
         with self.conn.transaction():
             self.conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
             self.conn.execute(
                 sql.SQL(
-                    "CREATE TABLE IF NOT EXISTS {t} ("
-                    " id TEXT PRIMARY KEY,"
-                    " document_id TEXT NOT NULL,"
-                    " text TEXT NOT NULL,"
-                    " metadata JSONB NOT NULL DEFAULT '{{}}',"
-                    " embedding vector({d}) NOT NULL)"
-                ).format(t=self.table, d=sql.Literal(self.dimension))
+                    "CREATE TABLE IF NOT EXISTS {table} ("
+                    " id TEXT PRIMARY KEY, document_id TEXT NOT NULL, text TEXT NOT NULL,"
+                    " metadata JSONB NOT NULL, embedding vector({dim}) NOT NULL)"
+                ).format(table=self.table, dim=sql.Literal(self.dimension))
             )
+            # HNSW index: fast approximate nearest-neighbour search.
             self.conn.execute(
-                sql.SQL("CREATE INDEX IF NOT EXISTS {i} ON {t} USING hnsw (embedding vector_cosine_ops)").format(
-                    i=self.index, t=self.table
-                )
+                sql.SQL(
+                    "CREATE INDEX IF NOT EXISTS {index} ON {table} USING hnsw (embedding vector_cosine_ops)"
+                ).format(index=self.index, table=self.table)
             )
 
     def add(self, chunks: list[Chunk], vectors: list[list[float]]) -> None:
-        if len(chunks) != len(vectors):
-            raise ValueError("chunks and vectors must be the same length")
-        for v in vectors:
-            if len(v) != self.dimension:
-                raise ValueError(f"expected vectors of length {self.dimension}, got {len(v)}")
         query = sql.SQL(
-            "INSERT INTO {t} (id, document_id, text, metadata, embedding) VALUES (%s, %s, %s, %s, %s::vector)"
+            "INSERT INTO {table} (id, document_id, text, metadata, embedding) VALUES (%s, %s, %s, %s, %s)"
             " ON CONFLICT (id) DO UPDATE SET document_id = EXCLUDED.document_id, text = EXCLUDED.text,"
             " metadata = EXCLUDED.metadata, embedding = EXCLUDED.embedding"
-        ).format(t=self.table)
+        ).format(table=self.table)
         rows = [
-            (c.id, c.document_id, c.text, Jsonb(c.metadata), _to_vector_literal(v))
-            for c, v in zip(chunks, vectors, strict=True)
+            (c.id, c.document_id, c.text, Jsonb(c.metadata), to_vector(v)) for c, v in zip(chunks, vectors, strict=True)
         ]
         with self.conn.transaction(), self.conn.cursor() as cur:
             cur.executemany(query, rows)
 
     def search(self, vector: list[float], k: int) -> list[ScoredChunk]:
+        # <=> is cosine distance (0 = same direction), so similarity = 1 - distance.
         query = sql.SQL(
-            "SELECT id, document_id, text, metadata, embedding <=> %s::vector AS distance"
-            " FROM {t} ORDER BY distance LIMIT %s"
-        ).format(t=self.table)
-        rows = self.conn.execute(query, (_to_vector_literal(vector), k)).fetchall()
-        return [
-            ScoredChunk(chunk=Chunk(id=r[0], document_id=r[1], text=r[2], metadata=r[3]), score=1.0 - r[4])
-            for r in rows
-        ]
+            "SELECT id, document_id, text, metadata, 1 - (embedding <=> %s::vector) AS score"
+            " FROM {table} ORDER BY embedding <=> %s::vector LIMIT %s"
+        ).format(table=self.table)
+        vec = to_vector(vector)
+        rows = self.conn.execute(query, (vec, vec, k)).fetchall()
+        return [ScoredChunk(Chunk(id=r[0], document_id=r[1], text=r[2], metadata=r[3]), score=r[4]) for r in rows]

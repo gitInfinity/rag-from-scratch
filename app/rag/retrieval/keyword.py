@@ -3,7 +3,7 @@ from app.db.keyword.base import KeywordIndex
 
 
 class KeywordRetriever:
-    """Searches a keyword index (BM25, Postgres full-text...) with the raw query."""
+    """Keyword search: looks the raw query up in a keyword index (BM25, Postgres full-text...)."""
 
     def __init__(self, index: KeywordIndex):
         self.index = index

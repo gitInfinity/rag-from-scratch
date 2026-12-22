@@ -2,62 +2,55 @@
 
 import math
 import re
-from collections import Counter, defaultdict
-from collections.abc import Callable
+from collections import Counter
 
 from app.core.types import Chunk, ScoredChunk
 
-_TOKEN = re.compile(r"\w+")
 
-
-def simple_tokenize(text: str) -> list[str]:
-    return _TOKEN.findall(text.lower())
+def tokenize(text: str) -> list[str]:
+    return re.findall(r"\w+", text.lower())
 
 
 class BM25Index:
-    """Okapi BM25. k1 controls how fast repeated words stop adding score; b controls length normalisation."""
+    """Okapi BM25: scores chunks by how often they contain the query's words.
 
-    def __init__(self, k1: float = 1.5, b: float = 0.75, tokenize: Callable[[str], list[str]] = simple_tokenize):
+    Rare words count more (idf). k1 limits how much repeating a word helps.
+    b controls how much long chunks are penalised.
+    """
+
+    def __init__(self, k1: float = 1.5, b: float = 0.75):
         self.k1 = k1
         self.b = b
-        self.tokenize = tokenize
-        self._chunks: dict[str, Chunk] = {}
-        self._term_freqs: dict[str, Counter[str]] = {}
-        self._lengths: dict[str, int] = {}
-        self._postings: dict[str, set[str]] = defaultdict(set)  # term -> chunk ids containing it
+        self.chunks: dict[str, Chunk] = {}
+        self.word_counts: dict[str, Counter[str]] = {}  # chunk id -> how often each word appears
+        self.doc_freq: Counter[str] = Counter()  # word -> how many chunks contain it
 
     def add(self, chunks: list[Chunk]) -> None:
         for chunk in chunks:
-            if chunk.id in self._chunks:
-                self._remove(chunk.id)
-            tokens = self.tokenize(chunk.text)
-            tf = Counter(tokens)
-            self._chunks[chunk.id] = chunk
-            self._term_freqs[chunk.id] = tf
-            self._lengths[chunk.id] = len(tokens)
-            for term in tf:
-                self._postings[term].add(chunk.id)
+            if chunk.id in self.word_counts:  # re-adding a chunk replaces it
+                self.doc_freq.subtract(self.word_counts[chunk.id].keys())
+            counts = Counter(tokenize(chunk.text))
+            self.chunks[chunk.id] = chunk
+            self.word_counts[chunk.id] = counts
+            self.doc_freq.update(counts.keys())
 
-    def _remove(self, chunk_id: str) -> None:
-        for term in self._term_freqs.pop(chunk_id):
-            self._postings[term].discard(chunk_id)
-        del self._chunks[chunk_id]
-        del self._lengths[chunk_id]
-
-    def _idf(self, term: str) -> float:
-        n, df = len(self._chunks), len(self._postings.get(term, ()))
-        return math.log((n - df + 0.5) / (df + 0.5) + 1.0)
+    def idf(self, word: str) -> float:
+        n, df = len(self.chunks), self.doc_freq[word]
+        return math.log((n - df + 0.5) / (df + 0.5) + 1)
 
     def search(self, query: str, k: int) -> list[ScoredChunk]:
-        if not self._chunks:
+        if not self.chunks:
             return []
-        avg_len = sum(self._lengths.values()) / len(self._lengths)
-        scores: dict[str, float] = defaultdict(float)
-        for term in set(self.tokenize(query)):
-            idf = self._idf(term)
-            for chunk_id in self._postings.get(term, ()):
-                tf = self._term_freqs[chunk_id][term]
-                norm = 1 - self.b + self.b * self._lengths[chunk_id] / avg_len
-                scores[chunk_id] += idf * tf * (self.k1 + 1) / (tf + self.k1 * norm)
-        ranked = sorted(scores.items(), key=lambda item: item[1], reverse=True)[:k]
-        return [ScoredChunk(chunk=self._chunks[cid], score=s) for cid, s in ranked]
+        avg_length = sum(c.total() for c in self.word_counts.values()) / len(self.chunks)
+        words = set(tokenize(query))
+        results = []
+        for chunk_id, counts in self.word_counts.items():
+            length_factor = 1 - self.b + self.b * counts.total() / avg_length
+            score = sum(
+                self.idf(w) * counts[w] * (self.k1 + 1) / (counts[w] + self.k1 * length_factor)
+                for w in words
+                if counts[w]
+            )
+            if score > 0:
+                results.append(ScoredChunk(self.chunks[chunk_id], score))
+        return sorted(results, key=lambda r: r.score, reverse=True)[:k]

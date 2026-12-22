@@ -1,7 +1,5 @@
 """App settings, read from environment variables with defaults."""
 
-from __future__ import annotations
-
 import os
 from dataclasses import dataclass
 
@@ -14,14 +12,27 @@ class Settings:
     chunk_size: int = 1000
     chunk_overlap: int = 200
     database_url: str = "postgresql://rag:rag@localhost:5432/rag"
+    log_level: str = "INFO"
+    log_json: bool = False
+
+    def __post_init__(self) -> None:
+        if self.top_n > self.retrieve_k:
+            raise ValueError(f"top_n ({self.top_n}) cannot be larger than retrieve_k ({self.retrieve_k})")
+        if self.chunk_overlap >= self.chunk_size:
+            raise ValueError(
+                f"chunk_overlap ({self.chunk_overlap}) must be smaller than chunk_size ({self.chunk_size})"
+            )
 
     @classmethod
-    def from_env(cls) -> Settings:
+    def from_env(cls) -> "Settings":
+        env = os.getenv
         return cls(
-            app_name=os.getenv("RAG_APP_NAME", cls.app_name),
-            retrieve_k=int(os.getenv("RAG_RETRIEVE_K", cls.retrieve_k)),
-            top_n=int(os.getenv("RAG_TOP_N", cls.top_n)),
-            chunk_size=int(os.getenv("RAG_CHUNK_SIZE", cls.chunk_size)),
-            chunk_overlap=int(os.getenv("RAG_CHUNK_OVERLAP", cls.chunk_overlap)),
-            database_url=os.getenv("RAG_DATABASE_URL", cls.database_url),
+            app_name=env("RAG_APP_NAME", cls.app_name),
+            retrieve_k=int(env("RAG_RETRIEVE_K", cls.retrieve_k)),
+            top_n=int(env("RAG_TOP_N", cls.top_n)),
+            chunk_size=int(env("RAG_CHUNK_SIZE", cls.chunk_size)),
+            chunk_overlap=int(env("RAG_CHUNK_OVERLAP", cls.chunk_overlap)),
+            database_url=env("RAG_DATABASE_URL", cls.database_url),
+            log_level=env("RAG_LOG_LEVEL", cls.log_level),
+            log_json=env("RAG_LOG_JSON", "false").lower() in ("1", "true", "yes"),
         )

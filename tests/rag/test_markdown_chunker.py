@@ -1,5 +1,5 @@
 from app.core.types import Document
-from app.rag.chunking.markdown import MarkdownChunker, parse_sections
+from app.rag.chunking.markdown import MarkdownChunker, split_sections
 
 DOC = """Intro text before any heading.
 
@@ -32,16 +32,16 @@ def words(n: int) -> str:
 
 
 def test_sections_follow_heading_hierarchy():
-    paths = [s.path for s in parse_sections(DOC)]
+    paths = [path for path, _ in split_sections(DOC)]
     assert paths == [[], ["Guide"], ["Guide", "Streaming"], ["Guide", "Streaming", "Errors"], ["Guide", "Caching"]]
 
 
 def test_heading_inside_code_block_is_not_a_heading():
-    streaming = parse_sections(DOC)[2]
-    code = [b for b in streaming.blocks if b.is_code]
+    _, blocks = split_sections(DOC)[2]
+    code = [b for b in blocks if b.startswith("```")]
     assert len(code) == 1
-    assert "# this is a comment" in code[0].text
-    assert code[0].text.startswith("```python") and code[0].text.endswith("```")
+    assert "# this is a comment" in code[0]
+    assert code[0].startswith("```python") and code[0].endswith("```")
 
 
 def test_chunks_start_with_heading_path_and_never_cross_headings():

@@ -15,6 +15,7 @@ class Span:
     inputs: Any
     outputs: Any = None
     duration_ms: float = 0.0
+    error: str | None = None
 
 
 @dataclass
@@ -27,6 +28,9 @@ class Trace:
         start = time.perf_counter()
         try:
             yield span
+        except Exception as e:
+            span.error = f"{type(e).__name__}: {e}"
+            raise
         finally:
             span.duration_ms = (time.perf_counter() - start) * 1000
             self.spans.append(span)

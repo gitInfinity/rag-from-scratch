@@ -24,7 +24,7 @@ def test_rare_terms_weigh_more_than_common_ones():
     index = BM25Index()
     index.add([make_chunk("a", "api api api overloaded"), make_chunk("b", "api"), make_chunk("c", "api")])
     assert index.search("overloaded", k=1)[0].chunk.id == "a"
-    assert index._idf("overloaded") > index._idf("api")
+    assert index.idf("overloaded") > index.idf("api")
 
 
 def test_re_adding_a_chunk_replaces_it():

@@ -21,7 +21,9 @@ def query(
         answer=answer.text,
         sources=[Source(id=s.chunk.id, score=s.score, text=s.chunk.text) for s in answer.sources],
         trace=[
-            TraceSpan(stage=sp.stage, duration_ms=round(sp.duration_ms, 2), outputs=repr(sp.outputs)[:500])
+            TraceSpan(
+                stage=sp.stage, duration_ms=round(sp.duration_ms, 2), outputs=repr(sp.outputs)[:500], error=sp.error
+            )
             for sp in trace.spans
         ]
         if req.include_trace

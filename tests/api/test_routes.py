@@ -14,7 +14,7 @@ def make_client() -> TestClient:
     chunk = Chunk(id="c1", document_id="d1", text="Paris is the capital of France.")
     store.add([chunk], embedder.embed([chunk.text]))
     pipeline = QueryPipeline(DenseRetriever(embedder, store), PassthroughReranker(), EchoGenerator(), top_n=1)
-    return TestClient(create_app(pipeline))
+    return TestClient(create_app(pipeline, setup_logging=False))
 
 
 def test_health():

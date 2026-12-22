@@ -4,7 +4,7 @@ from app.rag.embedding.base import Embedder
 
 
 class DenseRetriever:
-    """Embeds the query and searches the vector store."""
+    """Semantic search: embeds the query and searches the vector store."""
 
     def __init__(self, embedder: Embedder, store: VectorStore):
         self.embedder = embedder

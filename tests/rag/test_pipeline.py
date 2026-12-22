@@ -13,8 +13,10 @@ def test_end_to_end(tmp_path):
     (tmp_path / "b.txt").write_text("Bananas are yellow fruit.", encoding="utf-8")
 
     embedder, store, generator = BagOfLettersEmbedder(), InMemoryVectorStore(), EchoGenerator()
-    n = IndexingPipeline(TextFileLoader(), FixedSizeChunker(size=100, overlap=10), embedder, store).run(str(tmp_path))
-    assert n == 2
+    report = IndexingPipeline(TextFileLoader(), FixedSizeChunker(size=100, overlap=10), embedder, store).run(
+        str(tmp_path)
+    )
+    assert report.chunks == 2 and report.documents == 2
 
     trace = Trace()
     answer = QueryPipeline(DenseRetriever(embedder, store), PassthroughReranker(), generator, top_n=1).run(

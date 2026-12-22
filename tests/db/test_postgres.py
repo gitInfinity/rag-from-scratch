@@ -57,7 +57,9 @@ def test_pgvector_rejects_wrong_dimension(conn, table_name):
 
     store = PgVectorStore(conn, dimension=3, table=table_name)
     store.create_schema()
-    with pytest.raises(ValueError):
+    import psycopg
+
+    with pytest.raises(psycopg.Error):  # Postgres enforces the vector length
         store.add(CHUNKS[:1], [[1.0, 0.0]])
 
 

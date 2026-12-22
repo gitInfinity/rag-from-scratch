@@ -1,82 +1,65 @@
 """Structure-aware chunking for Markdown.
 
-1. Split the document into sections at headings (headings inside code blocks are ignored).
-2. Split each section into blocks: paragraphs, lists and tables, and fenced code blocks.
-3. Pack whole blocks into chunks up to max_tokens, never crossing a heading.
-4. A block too big for one chunk is split: prose by sentences, then words; code by lines,
-   with each part re-wrapped in its fence so it stays valid Markdown.
-5. Each chunk starts with its heading path (e.g. "Guide > Streaming > Errors"),
-   so it still makes sense when read alone.
+1. Split the document into sections at headings, remembering the heading path
+   (e.g. ["Guide", "Streaming"]). Lines inside ``` code blocks are never headings.
+2. Each section is a list of blocks: paragraphs, lists, tables and whole code blocks.
+3. Join blocks into chunks of at most max_tokens, never mixing two sections.
+4. A block too big for one chunk is split by lines, then sentences, then words.
+   Each piece of a split code block is wrapped in its own ``` fence.
+5. Each chunk starts with its heading path, e.g. "Guide > Streaming".
 """
-
-from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from dataclasses import dataclass, field
 
 from app.core.types import Chunk, Document
 from app.rag.chunking.tokens import approx_token_count
 
-_HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
-_FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
-_SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*#*$")
+FENCES = ("```", "~~~")
+# How to split text that is too big, tried in order: (pattern to split on, text to re-join with).
+SPLITS = [(r"\n", "\n"), (r"(?<=[.!?])\s+", " "), (r"\s+", " ")]
 
 
-@dataclass
-class _Block:
-    text: str
-    is_code: bool
-
-
-@dataclass
-class _Section:
-    path: list[str]
-    blocks: list[_Block] = field(default_factory=list)
-
-
-def parse_sections(text: str) -> list[_Section]:
-    sections: list[_Section] = []
+def split_sections(text: str) -> list[tuple[list[str], list[str]]]:
+    """Return (heading path, blocks) for every section that has content."""
+    sections: list[tuple[list[str], list[str]]] = []
     path: list[str] = []
-    blocks: list[_Block] = []
-    paragraph: list[str] = []
-    code: list[str] | None = None
-    fence = ""
+    blocks: list[str] = []
+    lines: list[str] = []
+    in_code = False
 
-    def flush_paragraph() -> None:
-        if paragraph:
-            blocks.append(_Block("\n".join(paragraph).strip(), is_code=False))
-            paragraph.clear()
+    def end_block() -> None:
+        if lines:
+            blocks.append("\n".join(lines).strip())
+            lines.clear()
 
-    def flush_section() -> None:
-        flush_paragraph()
+    def end_section() -> None:
+        end_block()
         if blocks:
-            sections.append(_Section(list(path), list(blocks)))
+            sections.append((path, blocks.copy()))
             blocks.clear()
 
     for line in text.splitlines():
-        if code is not None:
-            code.append(line)
-            if line.strip().startswith(fence):
-                blocks.append(_Block("\n".join(code), is_code=True))
-                code = None
-            continue
-        if fence_match := _FENCE.match(line):
-            flush_paragraph()
-            fence = fence_match.group(1)
-            code = [line]
-        elif heading := _HEADING.match(line):
-            flush_section()
-            level = len(heading.group(1))
-            path = path[: level - 1] + [heading.group(2)]
+        is_fence = line.lstrip().startswith(FENCES)
+        if in_code:
+            lines.append(line)
+            if is_fence:  # closing fence
+                in_code = False
+                end_block()
+        elif is_fence:  # opening fence
+            end_block()
+            lines.append(line)
+            in_code = True
+        elif match := HEADING.match(line):
+            end_section()
+            level = len(match.group(1))
+            path = path[: level - 1] + [match.group(2)]
         elif not line.strip():
-            flush_paragraph()
+            end_block()
         else:
-            paragraph.append(line)
-
-    if code is not None:  # unclosed fence: keep what we have
-        blocks.append(_Block("\n".join(code), is_code=True))
-    flush_section()
+            lines.append(line)
+    end_section()
     return sections
 
 
@@ -92,63 +75,54 @@ class MarkdownChunker:
         self.include_heading_path = include_heading_path
 
     def chunk(self, document: Document) -> list[Chunk]:
-        chunks: list[Chunk] = []
-        for section in parse_sections(document.text):
-            header = " > ".join(section.path)
-            prefix = f"{header}\n\n" if header and self.include_heading_path else ""
-            budget = max(self.max_tokens - self.count(prefix), self.max_tokens // 4)
-            pieces = [p for block in section.blocks for p in self._fit(block, budget)]
-            for body in self._pack(pieces, budget, "\n\n"):
+        chunks = []
+        for path, blocks in split_sections(document.text):
+            prefix = " > ".join(path) + "\n\n" if path and self.include_heading_path else ""
+            budget = self.max_tokens - self.count(prefix)
+            pieces = [piece for block in blocks for piece in self.split_block(block, budget)]
+            for body in self.join(pieces, budget, "\n\n"):
                 chunks.append(
                     Chunk(
                         id=f"{document.id}#{len(chunks)}",
                         document_id=document.id,
                         text=prefix + body,
-                        metadata={**document.metadata, "heading_path": section.path, "chunk_index": len(chunks)},
+                        metadata={**document.metadata, "heading_path": path, "chunk_index": len(chunks)},
                     )
                 )
         return chunks
 
-    def _pack(self, units: list[str], budget: int, joiner: str) -> list[str]:
-        """Greedily join units into groups that fit the budget. A unit bigger than the budget stays alone."""
+    def join(self, pieces: list[str], budget: int, separator: str) -> list[str]:
+        """Join pieces in order into as few groups as fit the budget."""
         groups: list[str] = []
-        current: list[str] = []
-        for unit in units:
-            if current and self.count(joiner.join([*current, unit])) > budget:
-                groups.append(joiner.join(current))
-                current = []
-            current.append(unit)
+        current = ""
+        for piece in pieces:
+            candidate = current + separator + piece if current else piece
+            if current and self.count(candidate) > budget:
+                groups.append(current)
+                current = piece
+            else:
+                current = candidate
         if current:
-            groups.append(joiner.join(current))
+            groups.append(current)
         return groups
 
-    def _fit(self, block: _Block, budget: int) -> list[str]:
-        if self.count(block.text) <= budget:
-            return [block.text]
-        if block.is_code:
-            return self._split_code(block.text, budget)
-        return self._split_prose(block.text, budget)
+    def split(self, text: str, budget: int, level: int = 0) -> list[str]:
+        """Split text that is over budget: by lines, then sentences, then words."""
+        if self.count(text) <= budget or level == len(SPLITS):
+            return [text]
+        pattern, separator = SPLITS[level]
+        parts = [p for part in re.split(pattern, text) for p in self.split(part, budget, level + 1)]
+        return self.join(parts, budget, separator)
 
-    def _split_prose(self, text: str, budget: int) -> list[str]:
-        pieces: list[str] = []
-        for sentence in _SENTENCE_END.split(text):
-            if self.count(sentence) <= budget:
-                pieces.append(sentence)
-            else:
-                pieces.extend(self._pack(sentence.split(), budget, " "))
-        return self._pack(pieces, budget, " ")
-
-    def _split_code(self, text: str, budget: int) -> list[str]:
-        lines = text.splitlines()
-        opening = lines[0]
-        fence = _FENCE.match(opening).group(1)  # type: ignore[union-attr]
-        closed = len(lines) > 1 and lines[-1].strip().startswith(fence)
-        inner = lines[1:-1] if closed else lines[1:]
-        inner_budget = max(budget - self.count(f"{opening}\n\n{fence}"), 1)
-        units: list[str] = []
-        for line in inner:
-            if self.count(line) <= inner_budget:
-                units.append(line)
-            else:
-                units.extend(self._pack(line.split(" "), inner_budget, " "))
-        return [f"{opening}\n{part}\n{fence}" for part in self._pack(units, inner_budget, "\n")]
+    def split_block(self, block: str, budget: int) -> list[str]:
+        if self.count(block) <= budget:
+            return [block]
+        if not block.startswith(FENCES):
+            return self.split(block, budget)
+        # Code block: split the code inside, then put each piece back inside the fences.
+        lines = block.split("\n")
+        opening, fence = lines[0], lines[0][:3]
+        closed = len(lines) > 1 and lines[-1].lstrip().startswith(FENCES)
+        code = "\n".join(lines[1:-1] if closed else lines[1:])
+        code_budget = budget - self.count(f"{opening}\n\n{fence}")
+        return [f"{opening}\n{piece}\n{fence}" for piece in self.split(code, code_budget)]
