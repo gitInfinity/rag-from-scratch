@@ -1,4 +1,5 @@
 """App settings, read from environment variables with defaults."""
+
 from __future__ import annotations
 
 import os

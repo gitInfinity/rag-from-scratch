@@ -1,4 +1,5 @@
 """Collects every route module under one router."""
+
 from fastapi import APIRouter
 
 from app.api.routes import health, query

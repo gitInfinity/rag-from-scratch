@@ -1,4 +1,5 @@
 """Builds the FastAPI app. The pipeline is passed in, so this file never picks a model or store."""
+
 from fastapi import FastAPI
 
 from app.api.router import api_router

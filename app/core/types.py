@@ -1,4 +1,5 @@
 """Data types passed between pipeline stages. Stages talk only through these."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field

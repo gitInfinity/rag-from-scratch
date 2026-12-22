@@ -1,7 +1,7 @@
 from fastapi.testclient import TestClient
 
-from app.db.vectorstore.in_memory import InMemoryVectorStore
 from app.core.types import Chunk
+from app.db.vectorstore.in_memory import InMemoryVectorStore
 from app.main import create_app
 from app.rag.pipeline import QueryPipeline
 from app.rag.reranking.passthrough import PassthroughReranker

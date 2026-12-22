@@ -1,4 +1,5 @@
 """Request and response bodies for the query endpoint."""
+
 from pydantic import BaseModel
 
 

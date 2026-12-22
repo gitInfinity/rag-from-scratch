@@ -1,4 +1,5 @@
 """Records what goes into and comes out of each stage, so every step is visible."""
+
 from __future__ import annotations
 
 import time

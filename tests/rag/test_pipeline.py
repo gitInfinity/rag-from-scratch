@@ -1,10 +1,10 @@
-from app.rag.chunking.fixed_size import FixedSizeChunker
 from app.core.tracing import Trace
+from app.db.vectorstore.in_memory import InMemoryVectorStore
+from app.rag.chunking.fixed_size import FixedSizeChunker
 from app.rag.ingestion.text_loader import TextFileLoader
 from app.rag.pipeline import IndexingPipeline, QueryPipeline
 from app.rag.reranking.passthrough import PassthroughReranker
 from app.rag.retrieval.dense import DenseRetriever
-from app.db.vectorstore.in_memory import InMemoryVectorStore
 from tests.fakes import BagOfLettersEmbedder, EchoGenerator
 
 

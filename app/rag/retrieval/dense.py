@@ -1,6 +1,6 @@
 from app.core.types import ScoredChunk
-from app.rag.embedding.base import Embedder
 from app.db.vectorstore.base import VectorStore
+from app.rag.embedding.base import Embedder
 
 
 class DenseRetriever:

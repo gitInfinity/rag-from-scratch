@@ -12,4 +12,14 @@ dependencies = [
 dev = [
     "httpx2>=2.18.1",
     "pytest>=9.2.0",
+    "ruff>=0.17.8",
 ]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+# E/W: style errors, F: real bugs (unused names...), I: import order,
+# B: likely bugs, UP: modern Python syntax, SIM: simpler code
+select = ["E", "W", "F", "I", "B", "UP", "SIM"]

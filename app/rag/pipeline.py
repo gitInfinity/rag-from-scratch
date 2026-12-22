@@ -1,18 +1,19 @@
 """Wires the stages together. It only knows the interfaces, so any stage can be swapped."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-from app.rag.chunking.base import Chunker
 from app.core.tracing import Trace
 from app.core.types import Answer
+from app.db.vectorstore.base import VectorStore
+from app.rag.chunking.base import Chunker
 from app.rag.embedding.base import Embedder
 from app.rag.generation.base import Generator
 from app.rag.generation.prompt import build_prompt
 from app.rag.ingestion.base import Loader
 from app.rag.reranking.base import Reranker
 from app.rag.retrieval.base import Retriever
-from app.db.vectorstore.base import VectorStore
 
 
 @dataclass
