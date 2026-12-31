@@ -1,12 +1,5 @@
-import math
-
+from app.core.similarity import cosine
 from app.core.types import Chunk, ScoredChunk
-
-
-def _cosine(a: list[float], b: list[float]) -> float:
-    dot = sum(x * y for x, y in zip(a, b, strict=True))
-    norm = math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(y * y for y in b))
-    return dot / norm if norm else 0.0
 
 
 class InMemoryVectorStore:
@@ -21,5 +14,5 @@ class InMemoryVectorStore:
         self._items.extend(zip(chunks, vectors, strict=True))
 
     def search(self, vector: list[float], k: int) -> list[ScoredChunk]:
-        scored = [ScoredChunk(chunk=c, score=_cosine(vector, v)) for c, v in self._items]
+        scored = [ScoredChunk(chunk=c, score=cosine(vector, v)) for c, v in self._items]
         return sorted(scored, key=lambda s: s.score, reverse=True)[:k]
