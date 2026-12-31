@@ -102,3 +102,65 @@ def test_heading_path_can_be_left_out():
 def test_empty_document_gives_no_chunks():
     assert MarkdownChunker().chunk(Document(id="d", text="")) == []
     assert MarkdownChunker().chunk(Document(id="d", text="# Only a heading")) == []
+
+
+def test_oversized_text_without_punctuation_splits_by_word():
+    chunker = MarkdownChunker(max_tokens=50)
+    text = words(200)
+    chunks = chunker.chunk(Document(id="d", text=text))
+    assert len(chunks) > 1
+    assert all(chunker.count(c.text) <= 50 for c in chunks)
+    assert " ".join(c.text for c in chunks) == text  # nothing lost, no word cut
+
+
+def test_unclosed_code_block_keeps_its_content():
+    [chunk] = MarkdownChunker().chunk(Document(id="d", text="# A\n\n```python\n# comment\nx = 1"))
+    assert chunk.text == "A\n\n```python\n# comment\nx = 1"
+
+
+def test_tilde_fences_are_code_blocks():
+    [(path, blocks)] = split_sections("# A\n\n~~~\n# not a heading\n~~~")
+    assert path == ["A"] and blocks == ["~~~\n# not a heading\n~~~"]
+
+
+def test_custom_token_counter_and_document_metadata():
+    chunker = MarkdownChunker(max_tokens=3, count_tokens=lambda text: len(text.split()))
+    chunks = chunker.chunk(Document(id="d", text="one two\n\nthree four", metadata={"path": "x.md"}))
+    assert [c.text for c in chunks] == ["one two", "three four"]
+    assert chunks[1].metadata == {"path": "x.md", "heading_path": [], "chunk_index": 1}
+
+
+def test_text_without_spaces_is_cut_to_fit():
+    chunker = MarkdownChunker(max_tokens=50)
+    chunks = chunker.chunk(Document(id="d", text="x" * 450))
+    assert all(chunker.count(c.text) <= 50 for c in chunks)
+    assert "".join(c.text for c in chunks) == "x" * 450
+
+
+def test_heading_path_over_half_the_budget_is_left_out_of_the_text():
+    heading = "h" * 80
+    [chunk] = MarkdownChunker(max_tokens=10).chunk(Document(id="d", text=f"# {heading}\n\none two three"))
+    assert chunk.text == "one two three"
+    assert chunk.metadata["heading_path"] == [heading]
+
+
+def test_longer_fence_can_contain_a_shorter_one():
+    code = "````md\n```py\n# comment\n```\n# inner\n````"
+    assert split_sections(f"{code}\n\n# Real\n\nbody") == [([], [code]), (["Real"], ["body"])]
+
+
+def test_split_code_block_keeps_its_longer_fence():
+    code = "````md\n" + "\n".join(f"line {i}" for i in range(80)) + "\n````"
+    chunks = MarkdownChunker(max_tokens=50).chunk(Document(id="d", text=code))
+    assert len(chunks) > 1
+    assert all(c.text.startswith("````md\n") and c.text.endswith("\n````") for c in chunks)
+
+
+def test_inline_code_with_three_backticks_does_not_open_a_block():
+    assert split_sections("```x = 1``` is code\n\n# Next\n\nbody")[-1] == (["Next"], ["body"])
+
+
+def test_fence_line_too_long_for_the_budget_still_fits():
+    chunker = MarkdownChunker(max_tokens=20)
+    chunks = chunker.chunk(Document(id="d", text="```" + "a" * 200 + "\ncode\n```"))
+    assert all(chunker.count(c.text) <= 20 for c in chunks)

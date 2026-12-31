@@ -41,7 +41,8 @@ class BM25Index:
     def search(self, query: str, k: int) -> list[ScoredChunk]:
         if not self.chunks:
             return []
-        avg_length = sum(c.total() for c in self.word_counts.values()) / len(self.chunks)
+        # "or 1": when no chunk has any words, the average is 0 and can't be divided by.
+        avg_length = sum(c.total() for c in self.word_counts.values()) / len(self.chunks) or 1
         words = set(tokenize(query))
         results = []
         for chunk_id, counts in self.word_counts.items():

@@ -4,9 +4,10 @@
    (e.g. ["Guide", "Streaming"]). Lines inside ``` code blocks are never headings.
 2. Each section is a list of blocks: paragraphs, lists, tables and whole code blocks.
 3. Join blocks into chunks of at most max_tokens, never mixing two sections.
-4. A block too big for one chunk is split by lines, then sentences, then words.
-   Each piece of a split code block is wrapped in its own ``` fence.
+4. A block too big for one chunk is split by lines, then sentences, then words,
+   then characters. Each piece of a split code block is wrapped in its own ``` fence.
 5. Each chunk starts with its heading path, e.g. "Guide > Streaming".
+   A path that would use over half of max_tokens is left out (it stays in the metadata).
 """
 
 import re
@@ -16,9 +17,16 @@ from app.core.types import Chunk, Document
 from app.rag.chunking.tokens import approx_token_count
 
 HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*#*$")
-FENCES = ("```", "~~~")
+# Three or more ` or ~. A line like ```code``` is inline code, not a fence.
+FENCE = re.compile(r"\s*(`{3,}(?!.*`)|~{3,})")
 # How to split text that is too big, tried in order: (pattern to split on, text to re-join with).
-SPLITS = [(r"\n", "\n"), (r"(?<=[.!?])\s+", " "), (r"\s+", " ")]
+SPLITS = [(r"\n", "\n"), (r"(?<=[.!?])\s+", " "), (r"\s+", " "), ("", "")]
+
+
+def closes(line: str, fence: str) -> bool:
+    """A code block ends at a line of only the same character, at least as long as its opening fence."""
+    line = line.strip()
+    return line.startswith(fence) and not line.strip(fence[0])
 
 
 def split_sections(text: str) -> list[tuple[list[str], list[str]]]:
@@ -27,7 +35,7 @@ def split_sections(text: str) -> list[tuple[list[str], list[str]]]:
     path: list[str] = []
     blocks: list[str] = []
     lines: list[str] = []
-    in_code = False
+    fence = ""  # the opening fence while inside a code block
 
     def end_block() -> None:
         if lines:
@@ -41,16 +49,15 @@ def split_sections(text: str) -> list[tuple[list[str], list[str]]]:
             blocks.clear()
 
     for line in text.splitlines():
-        is_fence = line.lstrip().startswith(FENCES)
-        if in_code:
+        if fence:
             lines.append(line)
-            if is_fence:  # closing fence
-                in_code = False
+            if closes(line, fence):
+                fence = ""
                 end_block()
-        elif is_fence:  # opening fence
+        elif match := FENCE.match(line):
             end_block()
             lines.append(line)
-            in_code = True
+            fence = match.group(1)
         elif match := HEADING.match(line):
             end_section()
             level = len(match.group(1))
@@ -78,6 +85,8 @@ class MarkdownChunker:
         chunks = []
         for path, blocks in split_sections(document.text):
             prefix = " > ".join(path) + "\n\n" if path and self.include_heading_path else ""
+            if self.count(prefix) > self.max_tokens // 2:
+                prefix = ""
             budget = self.max_tokens - self.count(prefix)
             pieces = [piece for block in blocks for piece in self.split_block(block, budget)]
             for body in self.join(pieces, budget, "\n\n"):
@@ -107,7 +116,7 @@ class MarkdownChunker:
         return groups
 
     def split(self, text: str, budget: int, level: int = 0) -> list[str]:
-        """Split text that is over budget: by lines, then sentences, then words."""
+        """Split text that is over budget: by lines, then sentences, then words, then characters."""
         if self.count(text) <= budget or level == len(SPLITS):
             return [text]
         pattern, separator = SPLITS[level]
@@ -117,12 +126,15 @@ class MarkdownChunker:
     def split_block(self, block: str, budget: int) -> list[str]:
         if self.count(block) <= budget:
             return [block]
-        if not block.startswith(FENCES):
+        match = FENCE.match(block)
+        if not match:
             return self.split(block, budget)
         # Code block: split the code inside, then put each piece back inside the fences.
         lines = block.split("\n")
-        opening, fence = lines[0], lines[0][:3]
-        closed = len(lines) > 1 and lines[-1].lstrip().startswith(FENCES)
+        opening, fence = lines[0], match.group(1)
+        closed = len(lines) > 1 and closes(lines[-1], fence)
         code = "\n".join(lines[1:-1] if closed else lines[1:])
         code_budget = budget - self.count(f"{opening}\n\n{fence}")
+        if code_budget < budget // 2:  # the fences themselves take too much room
+            return self.split(block, budget)
         return [f"{opening}\n{piece}\n{fence}" for piece in self.split(code, code_budget)]

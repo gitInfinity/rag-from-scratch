@@ -13,7 +13,8 @@ class FixedSizeChunker:
     def chunk(self, document: Document) -> list[Chunk]:
         step = self.size - self.overlap
         chunks = []
-        for i, start in enumerate(range(0, max(len(document.text), 1), step)):
+        # Stop once a window reaches the end, or the last chunk would only repeat the overlap.
+        for i, start in enumerate(range(0, max(len(document.text) - self.overlap, 1), step)):
             text = document.text[start : start + self.size]
             if not text.strip():
                 continue

@@ -37,3 +37,9 @@ def test_re_adding_a_chunk_replaces_it():
 
 def test_empty_index_returns_nothing():
     assert BM25Index().search("anything", k=5) == []
+
+
+def test_chunks_without_any_words_do_not_crash_search():
+    index = BM25Index()
+    index.add([make_chunk("a", "---")])
+    assert index.search("anything", k=5) == []
