@@ -1,3 +1,5 @@
+import math
+
 import pytest
 
 from app.core.types import Document
@@ -44,6 +46,21 @@ def test_empty_and_single_sentence_documents():
     assert [c.text for c in chunk("Cats purr.")] == ["Cats purr."]
 
 
-def test_rejects_bad_percentile():
-    with pytest.raises(ValueError, match="percentile"):
-        chunk("Cats purr.", percentile=100)
+def test_lower_percentile_gives_more_chunks():
+    class AngleEmbedder:
+        """Each text is a number of degrees, so the jumps between sentences are known exactly."""
+
+        def embed(self, texts):
+            return [[math.cos(math.radians(int(t[:-1]))), math.sin(math.radians(int(t[:-1])))] for t in texts]
+
+    document = Document(id="d", text="0. 1. 31. 32. 92.")  # jumps of 1, 30, 1 and 60 degrees
+    high = SemanticChunker(AngleEmbedder(), percentile=95).chunk(document)
+    low = SemanticChunker(AngleEmbedder(), percentile=50).chunk(document)
+    assert [c.text for c in high] == ["0. 1. 31. 32.", "92."]
+    assert [c.text for c in low] == ["0. 1.", "31. 32.", "92."]
+
+
+@pytest.mark.parametrize("options", [{"percentile": 0}, {"percentile": 100}, {"max_chars": 0}])
+def test_rejects_bad_settings(options):
+    with pytest.raises(ValueError, match=next(iter(options))):
+        chunk("Cats purr.", **options)

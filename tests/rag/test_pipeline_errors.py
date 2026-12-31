@@ -155,3 +155,18 @@ def test_hybrid_keeps_working_when_one_retriever_fails(caplog):
 def test_hybrid_fails_when_every_retriever_fails():
     with pytest.raises(RuntimeError, match="every retriever failed"):
         HybridRetriever([FailingRetriever(), FailingRetriever()]).retrieve("q", k=5)
+
+
+def test_source_with_nothing_to_index_is_not_an_error(tmp_path, caplog):
+    with caplog.at_level(logging.WARNING, logger="app"):
+        report = indexing().run(str(tmp_path))
+    assert report.documents == report.chunks == 0
+    assert "nothing to index" in caplog.text
+
+
+def test_no_results_still_answers_without_sources(caplog):
+    empty = DenseRetriever(BagOfLettersEmbedder(), InMemoryVectorStore())
+    with caplog.at_level(logging.WARNING, logger="app"):
+        answer = query_pipeline(retriever=empty).run("capital?")
+    assert answer.sources == []
+    assert "retrieval found no chunks" in caplog.text

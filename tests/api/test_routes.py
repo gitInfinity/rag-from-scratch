@@ -26,3 +26,7 @@ def test_query_with_trace():
     assert body["answer"] == "stub answer"
     assert body["sources"][0]["id"] == "c1"
     assert [s["stage"] for s in body["trace"]] == ["retrieve", "rerank", "prompt", "generate"]
+
+
+def test_trace_is_left_out_by_default():
+    assert make_client().post("/query", json={"question": "capital of France?"}).json()["trace"] is None

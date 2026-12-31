@@ -37,3 +37,21 @@ def test_request_id_is_reused_or_generated():
 
 def test_empty_question_is_rejected():
     assert make_client().post("/query", json={"question": ""}).status_code == 422
+
+
+def test_unexpected_error_returns_clean_json():
+    class BrokenPipeline:
+        def run(self, question, trace):
+            raise RuntimeError("secret internal detail")
+
+    response = TestClient(create_app(BrokenPipeline(), setup_logging=False)).post("/query", json={"question": "hi"})
+    assert response.status_code == 500
+    assert response.json()["error"]["stage"] == "unknown"
+    assert response.json()["error"]["request_id"] == response.headers["X-Request-ID"]
+    assert "secret internal detail" not in response.text
+
+
+def test_blank_question_passes_validation_but_is_rejected_by_the_pipeline():
+    response = make_client().post("/query", json={"question": "   "})
+    assert response.status_code == 422
+    assert response.json()["error"]["stage"] == "input"
